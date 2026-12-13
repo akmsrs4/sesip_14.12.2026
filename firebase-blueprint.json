@@ -1,0 +1,436 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Central super admin registry entry keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "createdAt"]
+    },
+    "StaffUser": {
+      "title": "StaffUser",
+      "description": "Role-based access control profile for central staff, regional admins, treasurers, and district representatives.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffCode": { "type": "string", "maxLength": 32 },
+        "mobile": { "type": "string", "minLength": 11, "maxLength": 15, "pattern": "^01[3-9][0-9]{8}$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "central_staff", "regional_admin", "treasurer", "district_rep"] },
+        "assignedRegionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedDistrict": { "type": "string", "maxLength": 80 },
+        "canViewAllRegions": { "type": "boolean" },
+        "canViewAllDistricts": { "type": "boolean" },
+        "permissions": {
+          "type": "object",
+          "description": "Map containing required booleans (canEditMembers, canCollectPayments, canRecordExpenses, canImportExport, canManageRoles) and optional booleans (canExportReports, canShareWhatsApp)."
+        },
+        "isActive": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "mobile", "email", "name", "role", "assignedRegionId", "canViewAllRegions", "canViewAllDistricts", "permissions", "isActive", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Region": {
+      "title": "Region",
+      "description": "Dynamic administrative region or office unit (initial 10 offices including Thana Secondary Education Office, plus any dynamically created units).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 300 },
+        "officePhone": { "type": "string", "maxLength": 30 },
+        "adminName": { "type": "string", "maxLength": 120 },
+        "adminMobile": { "type": "string", "maxLength": 20 },
+        "defaultTokenHours": { "type": "integer" },
+        "allowNegativeBalance": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameBn", "nameEn", "code", "address", "defaultTokenHours", "sortOrder", "isActive", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "SESIP welfare association member within a specific region/office.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serialNo": { "type": "string", "maxLength": 40 },
+        "writNo": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "designation": { "type": "string", "maxLength": 160 },
+        "workplace": { "type": "string", "maxLength": 240 },
+        "mobile": { "type": "string", "minLength": 11, "maxLength": 15, "pattern": "^01[3-9][0-9]{8}$" },
+        "whatsappMobile": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 150 },
+        "district": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "upazila": { "type": "string", "maxLength": 80 },
+        "homeDistrict": { "type": "string", "maxLength": 80 },
+        "openingBalance": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "transferred", "inactive"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "regionId", "name", "mobile", "district", "openingBalance", "status", "createdAt", "updatedAt", "updatedByUid"]
+    },
+    "InstallmentCycle": {
+      "title": "InstallmentCycle",
+      "description": "Equal-rate case installment cycle defined per region/office.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "amountPerMember": { "type": "integer" },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "description": { "type": "string", "maxLength": 400 },
+        "isActive": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "regionId", "title", "amountPerMember", "dueDate", "isActive", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PaymentEntry": {
+      "title": "PaymentEntry",
+      "description": "Immutable installment payment or reversal ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "memberMobile": { "type": "string", "minLength": 11, "maxLength": 15 },
+        "memberDistrict": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cycleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "cycleTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "amount": { "type": "integer" },
+        "entryType": { "type": "string", "enum": ["payment", "reversal"] },
+        "reversedPaymentId": { "type": "string", "maxLength": 128 },
+        "reversalReason": { "type": "string", "maxLength": 300 },
+        "receiptNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "bank", "cash", "rocket", "other"] },
+        "paymentDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "note": { "type": "string", "maxLength": 400 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "regionId", "memberId", "memberName", "memberMobile", "memberDistrict", "cycleId", "cycleTitle", "amount", "entryType", "receiptNo", "paymentMethod", "paymentDate", "recordedByUid", "recordedByName", "createdAt"]
+    },
+    "ExpenseEntry": {
+      "title": "ExpenseEntry",
+      "description": "Case and association expense entry within a region or specific district.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scope": { "type": "string", "enum": ["region", "district"] },
+        "district": { "type": "string", "maxLength": 80 },
+        "voucherNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "category": { "type": "string", "enum": ["lawyer_fee", "court_fee", "documentation", "travel", "office", "other"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amount": { "type": "integer" },
+        "expenseDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "paidTo": { "type": "string", "maxLength": 160 },
+        "note": { "type": "string", "maxLength": 400 },
+        "isReversed": { "type": "boolean" },
+        "reversalReason": { "type": "string", "maxLength": 300 },
+        "reversedByUid": { "type": "string", "maxLength": 128 },
+        "reversedByName": { "type": "string", "maxLength": 120 },
+        "reversedAt": { "type": "string", "format": "date-time" },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "regionId", "voucherNo", "category", "title", "amount", "expenseDate", "isReversed", "recordedByUid", "recordedByName", "createdAt"]
+    },
+    "FundTransfer": {
+      "title": "FundTransfer",
+      "description": "Three-tier fund transfer ledger between district -> region -> central.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "direction": { "type": "string", "enum": ["district_to_region", "region_to_central"] },
+        "fromDistrict": { "type": "string", "maxLength": 80 },
+        "transferNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "amount": { "type": "integer" },
+        "transferDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "bank", "cash", "rocket", "other"] },
+        "note": { "type": "string", "maxLength": 400 },
+        "isReversed": { "type": "boolean" },
+        "reversalReason": { "type": "string", "maxLength": 300 },
+        "reversedByUid": { "type": "string", "maxLength": 128 },
+        "reversedByName": { "type": "string", "maxLength": 120 },
+        "reversedAt": { "type": "string", "format": "date-time" },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "regionId", "regionName", "direction", "transferNo", "amount", "transferDate", "paymentMethod", "isReversed", "recordedByUid", "recordedByName", "createdAt"]
+    },
+    "CentralEntry": {
+      "title": "CentralEntry",
+      "description": "Central fund direct income and central/field-wide expenditure ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryType": { "type": "string", "enum": ["income", "expense"] },
+        "category": { "type": "string", "enum": ["direct_donation", "special_fund", "bank_interest", "lawyer_fee", "court_fee", "documentation", "travel", "office", "central_event", "district_support", "other"] },
+        "voucherNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amount": { "type": "integer" },
+        "entryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "targetArea": { "type": "string", "maxLength": 160 },
+        "partyName": { "type": "string", "maxLength": 160 },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "bank", "cash", "rocket", "other"] },
+        "note": { "type": "string", "maxLength": 400 },
+        "isReversed": { "type": "boolean" },
+        "reversalReason": { "type": "string", "maxLength": 300 },
+        "reversedByUid": { "type": "string", "maxLength": 128 },
+        "reversedByName": { "type": "string", "maxLength": 120 },
+        "reversedAt": { "type": "string", "format": "date-time" },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "entryType", "category", "voucherNo", "title", "amount", "entryDate", "isReversed", "recordedByUid", "recordedByName", "createdAt"]
+    },
+    "CentralLock": {
+      "title": "CentralLock",
+      "description": "Atomic uniqueness lock preventing duplicate central voucher or reference numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "refNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "refNo", "targetId", "createdByUid", "createdAt"]
+    },
+    "CentralSettings": {
+      "title": "CentralSettings",
+      "description": "Global settings document for the central welfare fund.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["central"] },
+        "allowNegativeBalance": { "type": "boolean" },
+        "enableMemberWhatsAppShare": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "allowNegativeBalance", "updatedByUid", "updatedByName", "updatedAt"]
+    },
+    "LedgerLock": {
+      "title": "LedgerLock",
+      "description": "Atomic uniqueness lock preventing duplicate receipt, voucher, or transfer numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "refNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "regionId", "refNo", "targetId", "createdByUid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail for regional administrative and financial changes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "regionId", "actorUid", "actorName", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "ReportToken": {
+      "title": "ReportToken",
+      "description": "Time-limited expiring token for WhatsApp member payment statement view.",
+      "type": "object",
+      "properties": {
+        "tokenId": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regionName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "regionAddress": { "type": "string", "maxLength": 300 },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "maskedMobile": { "type": "string", "minLength": 5, "maxLength": 20 },
+        "writNo": { "type": "string", "maxLength": 80 },
+        "serialNo": { "type": "string", "maxLength": 40 },
+        "district": { "type": "string", "maxLength": 80 },
+        "upazila": { "type": "string", "maxLength": 80 },
+        "openingBalance": { "type": "integer" },
+        "totalRequired": { "type": "integer" },
+        "totalPaid": { "type": "integer" },
+        "balanceDue": { "type": "integer" },
+        "installments": { "type": "array" },
+        "durationHours": { "type": "number" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "revoked": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tokenId", "regionId", "regionName", "memberId", "memberName", "maskedMobile", "openingBalance", "totalRequired", "totalPaid", "balanceDue", "installments", "durationHours", "expiresAt", "revoked", "createdByUid", "createdAt"]
+    },
+    "CentralReportToken": {
+      "title": "CentralReportToken",
+      "description": "Time-limited expiring token for selectable WhatsApp central fund, transfer, and expenditure reports.",
+      "type": "object",
+      "properties": {
+        "tokenId": { "type": "string", "minLength": 20, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "recipientNote": { "type": "string", "maxLength": 160 },
+        "dateStart": { "type": "string", "maxLength": 10 },
+        "dateEnd": { "type": "string", "maxLength": 10 },
+        "includeSummary": { "type": "boolean" },
+        "includeNationalCash": { "type": "boolean" },
+        "includeRegions": { "type": "boolean" },
+        "includeTransfers": { "type": "boolean" },
+        "includeCentralIncome": { "type": "boolean" },
+        "includeCentralExpenses": { "type": "boolean" },
+        "receivedFromRegions": { "type": "integer" },
+        "centralDirectIncome": { "type": "integer" },
+        "centralExpenses": { "type": "integer" },
+        "centralNetBalance": { "type": "integer" },
+        "totalCountryCollected": { "type": "integer" },
+        "totalDistrictsCashHeld": { "type": "integer" },
+        "totalRegionsCashHeld": { "type": "integer" },
+        "totalCountryDue": { "type": "integer" },
+        "regionRows": { "type": "array" },
+        "transferRows": { "type": "array" },
+        "incomeRows": { "type": "array" },
+        "expenseRows": { "type": "array" },
+        "durationHours": { "type": "number" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "revoked": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tokenId", "title", "includeSummary", "includeNationalCash", "includeRegions", "includeTransfers", "includeCentralIncome", "includeCentralExpenses", "receivedFromRegions", "centralDirectIncome", "centralExpenses", "centralNetBalance", "totalCountryCollected", "totalDistrictsCashHeld", "totalRegionsCashHeld", "totalCountryDue", "regionRows", "transferRows", "incomeRows", "expenseRows", "durationHours", "expiresAt", "revoked", "createdByUid", "createdByName", "createdAt"]
+    },
+    "PersonalLedgerEntry": {
+      "title": "PersonalLedgerEntry",
+      "description": "Strictly private personal income or expense entry owned by an active admin or staff member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryType": { "type": "string", "enum": ["expense", "income"] },
+        "category": { "type": "string", "enum": ["travel", "food", "bills", "shopping", "health", "family", "other"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amount": { "type": "integer" },
+        "entryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "bank", "cash", "rocket", "other"] },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "entryType", "category", "title", "amount", "entryDate", "paymentMethod", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Central super admin UIDs"
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/StaffUser" },
+      "description": "Staff user roles, region assignments, and permissions"
+    },
+    "/users/{uid}/personalExpenses/{entryId}": {
+      "schema": { "$ref": "#/entities/PersonalLedgerEntry" },
+      "description": "Private personal income/expense ledger isolated to the authenticated owner UID"
+    },
+    "/regions/{regionId}": {
+      "schema": { "$ref": "#/entities/Region" },
+      "description": "Dynamic regional and office master records"
+    },
+    "/regions/{regionId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Members belonging to a specific region or office"
+    },
+    "/regions/{regionId}/cycles/{cycleId}": {
+      "schema": { "$ref": "#/entities/InstallmentCycle" },
+      "description": "Equal-rate case installment cycles per region or office"
+    },
+    "/regions/{regionId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentEntry" },
+      "description": "Payment receipts and reversal entries per region or office"
+    },
+    "/regions/{regionId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseEntry" },
+      "description": "Case expense entries per region or district"
+    },
+    "/regions/{regionId}/fundTransfers/{transferId}": {
+      "schema": { "$ref": "#/entities/FundTransfer" },
+      "description": "District -> Region -> Central fund transfer ledger"
+    },
+    "/regions/{regionId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit logs per region or office"
+    },
+    "/regions/{regionId}/receiptLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/LedgerLock" },
+      "description": "Atomic uniqueness locks for payment receipt numbers"
+    },
+    "/regions/{regionId}/voucherLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/LedgerLock" },
+      "description": "Atomic uniqueness locks for expense voucher numbers"
+    },
+    "/regions/{regionId}/transferLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/LedgerLock" },
+      "description": "Atomic uniqueness locks for fund transfer reference numbers"
+    },
+    "/centralEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/CentralEntry" },
+      "description": "Central fund direct income and central/field-wide expenditures"
+    },
+    "/centralLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/CentralLock" },
+      "description": "Atomic uniqueness locks for central ledger reference numbers"
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/CentralSettings" },
+      "description": "Global application settings (central fund configuration)"
+    },
+    "/reportTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/ReportToken" },
+      "description": "Expiring WhatsApp report statement tokens"
+    },
+    "/centralReportTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/CentralReportToken" },
+      "description": "Selectable expiring WhatsApp central accounting and transfer report tokens"
+    }
+  }
+}

@@ -1,0 +1,1107 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'akmsrs4@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveStaff() {
+      return hasUserDoc() && userDoc().isActive == true;
+    }
+
+    function isCentralStaff() {
+      return isActiveStaff() && userDoc().role == 'central_staff';
+    }
+
+    function canReadCentral() {
+      return isSuperAdmin() || isCentralStaff() || (isActiveStaff() && userDoc().canViewAllRegions == true);
+    }
+
+    function canWriteCentral() {
+      return isSuperAdmin() || isCentralStaff();
+    }
+
+    function canReadRegion(regionId) {
+      return isSuperAdmin() || isCentralStaff() || (
+        isActiveStaff() && (
+          userDoc().canViewAllRegions == true ||
+          userDoc().assignedRegionId == regionId
+        )
+      );
+    }
+
+    function canReadAllInRegion(regionId) {
+      return isSuperAdmin() || isCentralStaff() || (
+        isActiveStaff() && (
+          userDoc().canViewAllRegions == true ||
+          (userDoc().assignedRegionId == regionId && (
+            userDoc().role == 'regional_admin' ||
+            userDoc().role == 'treasurer' ||
+            userDoc().canViewAllDistricts == true
+          ))
+        )
+      );
+    }
+
+    function isRegionalAdmin(regionId) {
+      return isSuperAdmin() || (
+        isActiveStaff() &&
+        userDoc().role == 'regional_admin' &&
+        userDoc().assignedRegionId == regionId
+      );
+    }
+
+    function canEditMembers(regionId) {
+      return isRegionalAdmin(regionId) || (
+        isActiveStaff() &&
+        userDoc().assignedRegionId == regionId &&
+        userDoc().permissions.canEditMembers == true
+      );
+    }
+
+    function canCollectPayments(regionId) {
+      return isRegionalAdmin(regionId) || (
+        isActiveStaff() &&
+        userDoc().assignedRegionId == regionId &&
+        userDoc().permissions.canCollectPayments == true
+      );
+    }
+
+    function canRecordExpenseScope(regionId, data) {
+      return isRegionalAdmin(regionId) || (
+        isActiveStaff() &&
+        userDoc().assignedRegionId == regionId &&
+        userDoc().permissions.canRecordExpenses == true && (
+          userDoc().role == 'treasurer' ||
+          userDoc().canViewAllDistricts == true ||
+          (
+            ('scope' in data) &&
+            data.scope == 'district' &&
+            ('district' in data) &&
+            data.district == userDoc().assignedDistrict
+          )
+        )
+      );
+    }
+
+    function canRecordFundTransfer(regionId, data) {
+      return isRegionalAdmin(regionId) || (
+        isActiveStaff() &&
+        userDoc().assignedRegionId == regionId && (
+          (data.direction == 'region_to_central' && userDoc().role == 'treasurer' && userDoc().permissions.canCollectPayments == true) ||
+          (data.direction == 'district_to_region' && (
+            userDoc().role == 'treasurer' ||
+            (
+              userDoc().role == 'district_rep' &&
+              userDoc().permissions.canCollectPayments == true &&
+              (
+                userDoc().canViewAllDistricts == true ||
+                (('fromDistrict' in data) && data.fromDistrict == userDoc().assignedDistrict)
+              )
+            )
+          ))
+        )
+      );
+    }
+
+    function canReverseFinancials(regionId) {
+      return isRegionalAdmin(regionId) || (
+        isActiveStaff() &&
+        userDoc().assignedRegionId == regionId &&
+        userDoc().role == 'treasurer' &&
+        userDoc().permissions.canCollectPayments == true
+      );
+    }
+
+    function canCreateReportToken(regionId, memberDistrict) {
+      return isRegionalAdmin(regionId) || (
+        isActiveStaff() &&
+        userDoc().assignedRegionId == regionId && (
+          userDoc().permissions.canEditMembers == true ||
+          userDoc().permissions.canCollectPayments == true ||
+          (
+            userDoc().role == 'district_rep' && (
+              userDoc().canViewAllDistricts == true ||
+              memberDistrict == userDoc().assignedDistrict
+            )
+          )
+        )
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdmin(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'createdAt']) &&
+        data.uid == uid &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isMemberWhatsAppShareGloballyEnabled() {
+      return exists(/databases/$(database)/documents/settings/central) &&
+        get(/databases/$(database)/documents/settings/central).data.get('enableMemberWhatsAppShare', false) == true;
+    }
+
+    function isValidPermissions(perms) {
+      return perms is map &&
+        perms.keys().hasAll(['canEditMembers', 'canCollectPayments', 'canRecordExpenses', 'canImportExport', 'canManageRoles']) &&
+        perms.keys().hasOnly(['canEditMembers', 'canCollectPayments', 'canRecordExpenses', 'canImportExport', 'canManageRoles', 'canExportReports', 'canShareWhatsApp']) &&
+        perms.canEditMembers is bool &&
+        perms.canCollectPayments is bool &&
+        perms.canRecordExpenses is bool &&
+        perms.canImportExport is bool &&
+        perms.canManageRoles is bool &&
+        (!('canExportReports' in perms) || perms.canExportReports is bool) &&
+        (!('canShareWhatsApp' in perms) || perms.canShareWhatsApp is bool);
+    }
+
+    function isValidStaffUser(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'mobile', 'email', 'name', 'role', 'assignedRegionId',
+          'canViewAllRegions', 'canViewAllDistricts', 'permissions', 'isActive',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'staffCode', 'mobile', 'email', 'name', 'designation', 'role', 'assignedRegionId',
+          'assignedDistrict', 'canViewAllRegions', 'canViewAllDistricts', 'permissions',
+          'isActive', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == uid &&
+        isValidId(data.uid) &&
+        (!('staffCode' in data) || (data.staffCode is string && data.staffCode.size() <= 32)) &&
+        data.mobile is string && data.mobile.size() >= 11 && data.mobile.size() <= 15 && data.mobile.matches('^01[3-9][0-9]{8}$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('designation' in data) || (data.designation is string && data.designation.size() <= 120)) &&
+        data.role in ['super_admin', 'central_staff', 'regional_admin', 'treasurer', 'district_rep'] &&
+        data.assignedRegionId is string && data.assignedRegionId.size() >= 1 && data.assignedRegionId.size() <= 128 &&
+        (!('assignedDistrict' in data) || (data.assignedDistrict is string && data.assignedDistrict.size() <= 80)) &&
+        data.canViewAllRegions is bool &&
+        data.canViewAllDistricts is bool &&
+        isValidPermissions(data.permissions) &&
+        data.isActive is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRegion(data, regionId) {
+      return data.keys().hasAll([
+          'id', 'nameBn', 'nameEn', 'code', 'address', 'defaultTokenHours',
+          'sortOrder', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'nameBn', 'nameEn', 'code', 'address', 'officePhone',
+          'adminName', 'adminMobile', 'defaultTokenHours', 'allowNegativeBalance',
+          'sortOrder', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == regionId &&
+        isValidId(data.id) &&
+        data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 120 &&
+        data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 120 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        data.address is string && data.address.size() <= 300 &&
+        (!('officePhone' in data) || (data.officePhone is string && data.officePhone.size() <= 30)) &&
+        (!('adminName' in data) || (data.adminName is string && data.adminName.size() <= 120)) &&
+        (!('adminMobile' in data) || (data.adminMobile is string && data.adminMobile.size() <= 20)) &&
+        data.defaultTokenHours is int && data.defaultTokenHours >= 1 && data.defaultTokenHours <= 720 &&
+        (!('allowNegativeBalance' in data) || data.allowNegativeBalance is bool) &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        data.isActive is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, regionId, memberId) {
+      return data.keys().hasAll([
+          'id', 'regionId', 'name', 'mobile', 'district',
+          'openingBalance', 'status', 'createdAt', 'updatedAt', 'updatedByUid'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'regionId', 'serialNo', 'writNo', 'name', 'designation',
+          'workplace', 'mobile', 'whatsappMobile', 'email', 'district',
+          'upazila', 'homeDistrict', 'openingBalance', 'status', 'notes',
+          'createdAt', 'updatedAt', 'updatedByUid'
+        ]) &&
+        data.id == memberId &&
+        isValidId(data.id) &&
+        data.regionId == regionId &&
+        (!('serialNo' in data) || (data.serialNo is string && data.serialNo.size() <= 40)) &&
+        (!('writNo' in data) || (data.writNo is string && data.writNo.size() <= 80)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        (!('designation' in data) || (data.designation is string && data.designation.size() <= 160)) &&
+        (!('workplace' in data) || (data.workplace is string && data.workplace.size() <= 240)) &&
+        data.mobile is string && data.mobile.size() >= 11 && data.mobile.size() <= 15 && data.mobile.matches('^01[3-9][0-9]{8}$') &&
+        (!('whatsappMobile' in data) || (data.whatsappMobile is string && data.whatsappMobile.size() <= 20)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+        data.district is string && data.district.size() >= 1 && data.district.size() <= 80 &&
+        (!('upazila' in data) || (data.upazila is string && data.upazila.size() <= 80)) &&
+        (!('homeDistrict' in data) || (data.homeDistrict is string && data.homeDistrict.size() <= 80)) &&
+        data.openingBalance is int && data.openingBalance >= 0 && data.openingBalance <= 10000000 &&
+        data.status in ['active', 'transferred', 'inactive'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128;
+    }
+
+    function isValidCycle(data, regionId, cycleId) {
+      return data.keys().hasAll([
+          'id', 'regionId', 'title', 'amountPerMember', 'dueDate',
+          'isActive', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'regionId', 'title', 'amountPerMember', 'dueDate',
+          'description', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == cycleId &&
+        isValidId(data.id) &&
+        data.regionId == regionId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.amountPerMember is int && data.amountPerMember >= 1 && data.amountPerMember <= 1000000 &&
+        data.dueDate is string && data.dueDate.size() == 10 && data.dueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        data.isActive is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, regionId, paymentId) {
+      return data.keys().hasAll([
+          'id', 'regionId', 'memberId', 'memberName', 'memberMobile', 'memberDistrict',
+          'cycleId', 'cycleTitle', 'amount', 'entryType', 'receiptNo',
+          'paymentMethod', 'paymentDate', 'recordedByUid', 'recordedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'regionId', 'memberId', 'memberName', 'memberMobile', 'memberDistrict',
+          'cycleId', 'cycleTitle', 'amount', 'entryType', 'reversedPaymentId',
+          'reversalReason', 'receiptNo', 'paymentMethod', 'paymentDate', 'note',
+          'recordedByUid', 'recordedByName', 'createdAt'
+        ]) &&
+        data.id == paymentId &&
+        isValidId(data.id) &&
+        data.regionId == regionId &&
+        isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 160 &&
+        data.memberMobile is string && data.memberMobile.size() >= 11 && data.memberMobile.size() <= 15 &&
+        data.memberDistrict is string && data.memberDistrict.size() >= 1 && data.memberDistrict.size() <= 80 &&
+        data.cycleId is string && data.cycleId.size() >= 1 && data.cycleId.size() <= 128 &&
+        data.cycleTitle is string && data.cycleTitle.size() >= 1 && data.cycleTitle.size() <= 160 &&
+        data.amount is int && (
+          (data.entryType == 'payment' && data.amount >= 1 && data.amount <= 10000000) ||
+          (data.entryType == 'reversal' && data.amount <= -1 && data.amount >= -10000000)
+        ) &&
+        data.entryType in ['payment', 'reversal'] &&
+        (!('reversedPaymentId' in data) || (data.reversedPaymentId is string && data.reversedPaymentId.size() <= 128)) &&
+        (!('reversalReason' in data) || (data.reversalReason is string && data.reversalReason.size() <= 300)) &&
+        data.receiptNo is string && data.receiptNo.size() >= 1 && data.receiptNo.size() <= 64 &&
+        data.paymentMethod in ['bkash', 'nagad', 'bank', 'cash', 'rocket', 'other'] &&
+        data.paymentDate is string && data.paymentDate.size() == 10 && data.paymentDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+        data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 &&
+        data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidExpense(data, regionId, expenseId) {
+      return data.keys().hasAll([
+          'id', 'regionId', 'voucherNo', 'category', 'title', 'amount',
+          'expenseDate', 'isReversed', 'recordedByUid', 'recordedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'regionId', 'scope', 'district', 'voucherNo', 'category', 'title', 'amount',
+          'expenseDate', 'paidTo', 'note', 'isReversed', 'reversalReason',
+          'reversedByUid', 'reversedByName', 'reversedAt',
+          'recordedByUid', 'recordedByName', 'createdAt'
+        ]) &&
+        data.id == expenseId &&
+        isValidId(data.id) &&
+        data.regionId == regionId &&
+        (!('scope' in data) || data.scope in ['region', 'district']) &&
+        (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
+        (!('scope' in data) || data.scope != 'district' || ('district' in data && data.district is string && data.district.size() >= 1 && data.district.size() <= 80)) &&
+        data.voucherNo is string && data.voucherNo.size() >= 1 && data.voucherNo.size() <= 64 &&
+        data.category in ['lawyer_fee', 'court_fee', 'documentation', 'travel', 'office', 'other'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.amount is int && data.amount >= 1 && data.amount <= 50000000 &&
+        data.expenseDate is string && data.expenseDate.size() == 10 && data.expenseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        (!('paidTo' in data) || (data.paidTo is string && data.paidTo.size() <= 160)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+        data.isReversed is bool &&
+        (!('reversalReason' in data) || (data.reversalReason is string && data.reversalReason.size() <= 300)) &&
+        (!('reversedByUid' in data) || (data.reversedByUid is string && data.reversedByUid.size() <= 128)) &&
+        (!('reversedByName' in data) || (data.reversedByName is string && data.reversedByName.size() <= 120)) &&
+        (!('reversedAt' in data) || data.reversedAt is timestamp) &&
+        data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 &&
+        data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFundTransfer(data, regionId, transferId) {
+      return data.keys().hasAll([
+          'id', 'regionId', 'regionName', 'direction', 'transferNo', 'amount',
+          'transferDate', 'paymentMethod', 'isReversed', 'recordedByUid', 'recordedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'regionId', 'regionName', 'direction', 'fromDistrict', 'transferNo',
+          'amount', 'transferDate', 'paymentMethod', 'note', 'isReversed',
+          'reversalReason', 'reversedByUid', 'reversedByName', 'reversedAt',
+          'recordedByUid', 'recordedByName', 'createdAt'
+        ]) &&
+        data.id == transferId &&
+        isValidId(data.id) &&
+        data.regionId == regionId &&
+        data.regionName is string && data.regionName.size() >= 1 && data.regionName.size() <= 120 &&
+        data.direction in ['district_to_region', 'region_to_central'] &&
+        (!('fromDistrict' in data) || (data.fromDistrict is string && data.fromDistrict.size() <= 80)) &&
+        (data.direction != 'district_to_region' || ('fromDistrict' in data && data.fromDistrict is string && data.fromDistrict.size() >= 1 && data.fromDistrict.size() <= 80)) &&
+        data.transferNo is string && data.transferNo.size() >= 1 && data.transferNo.size() <= 64 &&
+        data.amount is int && data.amount >= 1 && data.amount <= 50000000 &&
+        data.transferDate is string && data.transferDate.size() == 10 && data.transferDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.paymentMethod in ['bkash', 'nagad', 'bank', 'cash', 'rocket', 'other'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+        data.isReversed is bool &&
+        (!('reversalReason' in data) || (data.reversalReason is string && data.reversalReason.size() <= 300)) &&
+        (!('reversedByUid' in data) || (data.reversedByUid is string && data.reversedByUid.size() <= 128)) &&
+        (!('reversedByName' in data) || (data.reversedByName is string && data.reversedByName.size() <= 120)) &&
+        (!('reversedAt' in data) || data.reversedAt is timestamp) &&
+        data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 &&
+        data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCentralEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'entryType', 'category', 'voucherNo', 'title', 'amount',
+          'entryDate', 'isReversed', 'recordedByUid', 'recordedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'entryType', 'category', 'voucherNo', 'title', 'amount', 'entryDate',
+          'targetArea', 'partyName', 'paymentMethod', 'note', 'isReversed',
+          'reversalReason', 'reversedByUid', 'reversedByName', 'reversedAt',
+          'recordedByUid', 'recordedByName', 'createdAt'
+        ]) &&
+        data.id == entryId &&
+        isValidId(data.id) &&
+        data.entryType in ['income', 'expense'] &&
+        data.category in [
+          'direct_donation', 'special_fund', 'bank_interest',
+          'lawyer_fee', 'court_fee', 'documentation', 'travel',
+          'office', 'central_event', 'district_support', 'other'
+        ] &&
+        data.voucherNo is string && data.voucherNo.size() >= 1 && data.voucherNo.size() <= 64 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.amount is int && data.amount >= 1 && data.amount <= 100000000 &&
+        data.entryDate is string && data.entryDate.size() == 10 && data.entryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        (!('targetArea' in data) || (data.targetArea is string && data.targetArea.size() <= 160)) &&
+        (!('partyName' in data) || (data.partyName is string && data.partyName.size() <= 160)) &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['bkash', 'nagad', 'bank', 'cash', 'rocket', 'other']) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+        data.isReversed is bool &&
+        (!('reversalReason' in data) || (data.reversalReason is string && data.reversalReason.size() <= 300)) &&
+        (!('reversedByUid' in data) || (data.reversedByUid is string && data.reversedByUid.size() <= 128)) &&
+        (!('reversedByName' in data) || (data.reversedByName is string && data.reversedByName.size() <= 120)) &&
+        (!('reversedAt' in data) || data.reversedAt is timestamp) &&
+        data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 &&
+        data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCentralLock(data, lockId) {
+      return data.keys().hasAll(['id', 'refNo', 'targetId', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'refNo', 'targetId', 'createdByUid', 'createdAt']) &&
+        data.id == lockId &&
+        isValidId(data.id) &&
+        data.refNo is string && data.refNo.size() >= 1 && data.refNo.size() <= 64 &&
+        isValidId(data.targetId) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCentralSettings(data) {
+      return data.keys().hasAll(['id', 'allowNegativeBalance', 'updatedByUid', 'updatedByName', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'allowNegativeBalance', 'enableMemberWhatsAppShare', 'updatedByUid', 'updatedByName', 'updatedAt']) &&
+        data.id == 'central' &&
+        data.allowNegativeBalance is bool &&
+        (!('enableMemberWhatsAppShare' in data) || data.enableMemberWhatsAppShare is bool) &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerLock(data, regionId, lockId) {
+      return data.keys().hasAll(['id', 'regionId', 'refNo', 'targetId', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'regionId', 'refNo', 'targetId', 'createdByUid', 'createdAt']) &&
+        data.id == lockId &&
+        isValidId(data.id) &&
+        data.regionId == regionId &&
+        data.refNo is string && data.refNo.size() >= 1 && data.refNo.size() <= 64 &&
+        isValidId(data.targetId) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, regionId, logId) {
+      return data.keys().hasAll([
+          'id', 'regionId', 'actorUid', 'actorName', 'actorRole',
+          'action', 'targetType', 'targetId', 'summary', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'regionId', 'actorUid', 'actorName', 'actorRole',
+          'action', 'targetType', 'targetId', 'summary', 'createdAt'
+        ]) &&
+        data.id == logId &&
+        isValidId(data.id) &&
+        data.regionId == regionId &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 60 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReportToken(data, tokenId) {
+      return data.keys().hasAll([
+          'tokenId', 'regionId', 'regionName', 'memberId', 'memberName',
+          'maskedMobile', 'openingBalance', 'totalRequired', 'totalPaid',
+          'balanceDue', 'installments', 'durationHours', 'expiresAt',
+          'revoked', 'createdByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tokenId', 'regionId', 'regionName', 'regionAddress', 'memberId',
+          'memberName', 'maskedMobile', 'writNo', 'serialNo', 'district',
+          'upazila', 'openingBalance', 'totalRequired', 'totalPaid', 'balanceDue',
+          'installments', 'durationHours', 'expiresAt', 'revoked',
+          'createdByUid', 'createdAt'
+        ]) &&
+        data.tokenId == tokenId &&
+        isValidId(data.tokenId) &&
+        data.tokenId.size() >= 16 &&
+        isValidId(data.regionId) &&
+        data.regionName is string && data.regionName.size() >= 1 && data.regionName.size() <= 120 &&
+        (!('regionAddress' in data) || (data.regionAddress is string && data.regionAddress.size() <= 300)) &&
+        isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 160 &&
+        data.maskedMobile is string && data.maskedMobile.size() >= 5 && data.maskedMobile.size() <= 20 &&
+        (!('writNo' in data) || (data.writNo is string && data.writNo.size() <= 80)) &&
+        (!('serialNo' in data) || (data.serialNo is string && data.serialNo.size() <= 40)) &&
+        (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
+        (!('upazila' in data) || (data.upazila is string && data.upazila.size() <= 80)) &&
+        data.openingBalance is int && data.openingBalance >= 0 &&
+        data.totalRequired is int && data.totalRequired >= 0 &&
+        data.totalPaid is int && data.totalPaid >= 0 &&
+        data.balanceDue is int &&
+        data.installments is list && data.installments.size() <= 30 &&
+        (data.installments.size() == 0 || data.installments[0] is map) &&
+        (data.durationHours is int || data.durationHours is float) && data.durationHours > 0 && data.durationHours <= 720 &&
+        data.expiresAt is timestamp &&
+        data.revoked is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCentralReportToken(data, tokenId) {
+      return data.keys().hasAll([
+          'tokenId', 'title',
+          'includeSummary', 'includeNationalCash', 'includeRegions',
+          'includeTransfers', 'includeCentralIncome', 'includeCentralExpenses',
+          'receivedFromRegions', 'centralDirectIncome', 'centralExpenses', 'centralNetBalance',
+          'totalCountryCollected', 'totalDistrictsCashHeld', 'totalRegionsCashHeld', 'totalCountryDue',
+          'regionRows', 'transferRows', 'incomeRows', 'expenseRows',
+          'durationHours', 'expiresAt', 'revoked', 'createdByUid', 'createdByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tokenId', 'title', 'recipientNote', 'dateStart', 'dateEnd',
+          'includeSummary', 'includeNationalCash', 'includeRegions',
+          'includeTransfers', 'includeCentralIncome', 'includeCentralExpenses',
+          'receivedFromRegions', 'centralDirectIncome', 'centralExpenses', 'centralNetBalance',
+          'totalCountryCollected', 'totalDistrictsCashHeld', 'totalRegionsCashHeld', 'totalCountryDue',
+          'regionRows', 'transferRows', 'incomeRows', 'expenseRows',
+          'durationHours', 'expiresAt', 'revoked', 'createdByUid', 'createdByName', 'createdAt'
+        ]) &&
+        data.tokenId == tokenId &&
+        isValidId(data.tokenId) &&
+        data.tokenId.size() >= 20 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('recipientNote' in data) || (data.recipientNote is string && data.recipientNote.size() <= 160)) &&
+        (!('dateStart' in data) || (data.dateStart is string && data.dateStart.size() <= 10)) &&
+        (!('dateEnd' in data) || (data.dateEnd is string && data.dateEnd.size() <= 10)) &&
+        data.includeSummary is bool &&
+        data.includeNationalCash is bool &&
+        data.includeRegions is bool &&
+        data.includeTransfers is bool &&
+        data.includeCentralIncome is bool &&
+        data.includeCentralExpenses is bool &&
+        data.receivedFromRegions is int &&
+        data.centralDirectIncome is int &&
+        data.centralExpenses is int &&
+        data.centralNetBalance is int &&
+        data.totalCountryCollected is int &&
+        data.totalDistrictsCashHeld is int &&
+        data.totalRegionsCashHeld is int &&
+        data.totalCountryDue is int &&
+        data.regionRows is list && data.regionRows.size() <= 30 &&
+        (data.regionRows.size() == 0 || data.regionRows[0] is map) &&
+        data.transferRows is list && data.transferRows.size() <= 100 &&
+        (data.transferRows.size() == 0 || data.transferRows[0] is map) &&
+        data.incomeRows is list && data.incomeRows.size() <= 100 &&
+        (data.incomeRows.size() == 0 || data.incomeRows[0] is map) &&
+        data.expenseRows is list && data.expenseRows.size() <= 100 &&
+        (data.expenseRows.size() == 0 || data.expenseRows[0] is map) &&
+        (data.durationHours is int || data.durationHours is float) && data.durationHours > 0 && data.durationHours <= 720 &&
+        data.expiresAt is timestamp &&
+        data.revoked is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPersonalLedgerEntry(data, uid, entryId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'entryType', 'category', 'title', 'amount',
+          'entryDate', 'paymentMethod', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'entryType', 'category', 'title', 'amount',
+          'entryDate', 'paymentMethod', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == entryId &&
+        isValidId(data.id) &&
+        data.uid == uid &&
+        isValidId(data.uid) &&
+        data.entryType in ['expense', 'income'] &&
+        data.category in ['travel', 'food', 'bills', 'shopping', 'health', 'family', 'other'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.amount is int && data.amount >= 1 && data.amount <= 50000000 &&
+        data.entryDate is string && data.entryDate.size() == 10 && data.entryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.paymentMethod in ['bkash', 'nagad', 'bank', 'cash', 'rocket', 'other'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Startup connectivity check doc
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Super admins registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isSuperAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(uid) && isValidAdmin(incoming(), uid) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // Staff & role assignments (PII isolated to owner, regional admin of same region, or super admin)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (
+        isSuperAdmin() ||
+        (isSignedIn() && request.auth.uid == uid) ||
+        (isActiveStaff() && userDoc().role == 'regional_admin' && resource.data.assignedRegionId == userDoc().assignedRegionId)
+      );
+      allow list: if isSuperAdmin() || (
+        isActiveStaff() &&
+        userDoc().role == 'regional_admin' &&
+        resource.data.assignedRegionId == userDoc().assignedRegionId
+      );
+      allow create: if isValidId(uid) && isValidStaffUser(incoming(), uid) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() || (
+            isRegionalAdmin(incoming().assignedRegionId) &&
+            incoming().role in ['treasurer', 'district_rep'] &&
+            incoming().canViewAllRegions == false &&
+            incoming().permissions.get('canShareWhatsApp', false) == false
+          )
+        );
+      allow update: if isValidId(uid) && isValidStaffUser(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() || (
+            isRegionalAdmin(existing().assignedRegionId) &&
+            existing().role in ['treasurer', 'district_rep'] &&
+            incoming().assignedRegionId == existing().assignedRegionId &&
+            incoming().role in ['treasurer', 'district_rep'] &&
+            incoming().canViewAllRegions == existing().canViewAllRegions &&
+            incoming().permissions.get('canShareWhatsApp', false) == existing().permissions.get('canShareWhatsApp', false)
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(uid);
+
+      // Strictly private personal income/expense ledger for each active admin/staff (owner-only, not readable even by Super Admin)
+      match /personalExpenses/{entryId} {
+        allow get: if isValidId(uid) && isValidId(entryId) &&
+          isSignedIn() && request.auth.uid == uid &&
+          (isSuperAdmin() || isActiveStaff());
+        allow list: if isValidId(uid) &&
+          isSignedIn() && request.auth.uid == uid &&
+          (isSuperAdmin() || isActiveStaff()) &&
+          resource.data.uid == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(entryId) &&
+          isSignedIn() && request.auth.uid == uid &&
+          (isSuperAdmin() || isActiveStaff()) &&
+          isValidPersonalLedgerEntry(incoming(), uid, entryId) &&
+          incoming().uid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(entryId) &&
+          isSignedIn() && request.auth.uid == uid &&
+          (isSuperAdmin() || isActiveStaff()) &&
+          isValidPersonalLedgerEntry(incoming(), uid, entryId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(uid) && isValidId(entryId) &&
+          isSignedIn() && request.auth.uid == uid &&
+          (isSuperAdmin() || isActiveStaff());
+      }
+    }
+
+    // Central welfare ledger & settings
+    match /centralEntries/{entryId} {
+      allow get: if isValidId(entryId) && canReadCentral();
+      allow list: if canReadCentral();
+      allow create: if isValidId(entryId) &&
+        canWriteCentral() &&
+        isValidCentralEntry(incoming(), entryId) &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(entryId) &&
+        canWriteCentral() &&
+        isValidCentralEntry(incoming(), entryId) &&
+        existing().isReversed == false &&
+        incoming().isReversed == true &&
+        incoming().reversedByUid == request.auth.uid &&
+        incoming().reversedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isReversed', 'reversalReason', 'reversedByUid', 'reversedByName', 'reversedAt']);
+      allow delete: if isSuperAdmin() && isValidId(entryId);
+    }
+
+    match /centralLocks/{lockId} {
+      allow get: if isValidId(lockId) && canReadCentral();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(lockId) &&
+        canWriteCentral() &&
+        isValidCentralLock(incoming(), lockId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidId(lockId);
+    }
+
+    match /settings/{docId} {
+      allow get: if docId == 'central' && (canReadCentral() || isActiveStaff());
+      allow list: if false;
+      allow create: if docId == 'central' &&
+        isSuperAdmin() &&
+        isValidCentralSettings(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if docId == 'central' &&
+        isSuperAdmin() &&
+        isValidCentralSettings(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Dynamic regions / offices master collection (10 seeded + dynamically added by Super Admin)
+    match /regions/{regionId} {
+      allow get: if isValidId(regionId) && canReadRegion(regionId);
+      allow list: if isSuperAdmin() || isCentralStaff() || (
+        isActiveStaff() && (
+          userDoc().canViewAllRegions == true ||
+          resource.data.id == userDoc().assignedRegionId
+        )
+      );
+      allow create: if isSuperAdmin() &&
+        isValidId(regionId) &&
+        isValidRegion(incoming(), regionId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(regionId) &&
+        isValidRegion(incoming(), regionId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() || (
+            isRegionalAdmin(regionId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'address', 'officePhone', 'adminName', 'adminMobile', 'defaultTokenHours', 'allowNegativeBalance', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+
+      // Members subcollection (Master Gate checks parent region exists)
+      match /members/{memberId} {
+        allow get: if isValidId(regionId) && isValidId(memberId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) && (
+            canReadAllInRegion(regionId) ||
+            (isActiveStaff() && userDoc().assignedRegionId == regionId && resource.data.district == userDoc().assignedDistrict)
+          );
+        allow list: if exists(/databases/$(database)/documents/regions/$(regionId)) && (
+          canReadAllInRegion(regionId) ||
+          (isActiveStaff() && userDoc().assignedRegionId == regionId && resource.data.district == userDoc().assignedDistrict)
+        );
+        allow create: if isValidId(regionId) && isValidId(memberId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canEditMembers(regionId) &&
+          isValidMember(incoming(), regionId, memberId) &&
+          incoming().updatedByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(regionId) && isValidId(memberId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canEditMembers(regionId) &&
+          isValidMember(incoming(), regionId, memberId) &&
+          incoming().id == existing().id &&
+          incoming().regionId == existing().regionId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedByUid == request.auth.uid &&
+          incoming().updatedAt == request.time;
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(memberId);
+      }
+
+      // Installment cycles subcollection
+      match /cycles/{cycleId} {
+        allow get: if isValidId(regionId) && isValidId(cycleId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canReadRegion(regionId);
+        allow list: if exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canReadRegion(regionId);
+        allow create: if isValidId(regionId) && isValidId(cycleId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          isRegionalAdmin(regionId) &&
+          isValidCycle(incoming(), regionId, cycleId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(regionId) && isValidId(cycleId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          isRegionalAdmin(regionId) &&
+          isValidCycle(incoming(), regionId, cycleId) &&
+          incoming().id == existing().id &&
+          incoming().regionId == existing().regionId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(cycleId);
+      }
+
+      // Payments & reversals ledger (strictly append-only; reversals locked to authorized roles + deterministic ID)
+      match /payments/{paymentId} {
+        allow get: if isValidId(regionId) && isValidId(paymentId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) && (
+            canReadAllInRegion(regionId) ||
+            (isActiveStaff() && userDoc().assignedRegionId == regionId && resource.data.memberDistrict == userDoc().assignedDistrict)
+          );
+        allow list: if exists(/databases/$(database)/documents/regions/$(regionId)) && (
+          canReadAllInRegion(regionId) ||
+          (isActiveStaff() && userDoc().assignedRegionId == regionId && resource.data.memberDistrict == userDoc().assignedDistrict)
+        );
+        allow create: if isValidId(regionId) && isValidId(paymentId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)/members/$(incoming().memberId)) &&
+          isValidPayment(incoming(), regionId, paymentId) &&
+          incoming().recordedByUid == request.auth.uid &&
+          incoming().createdAt == request.time && (
+            (incoming().entryType == 'payment' && canCollectPayments(regionId)) ||
+            (
+              incoming().entryType == 'reversal' &&
+              canReverseFinancials(regionId) &&
+              ('reversedPaymentId' in incoming()) &&
+              isValidId(incoming().reversedPaymentId) &&
+              paymentId == ('rev_' + incoming().reversedPaymentId) &&
+              exists(/databases/$(database)/documents/regions/$(regionId)/payments/$(incoming().reversedPaymentId))
+            )
+          );
+        allow update: if isValidId(regionId) && isValidId(paymentId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canEditMembers(regionId) &&
+          isValidPayment(incoming(), regionId, paymentId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'memberMobile', 'memberDistrict']) &&
+          incoming().memberName == get(/databases/$(database)/documents/regions/$(regionId)/members/$(existing().memberId)).data.name &&
+          incoming().memberMobile == get(/databases/$(database)/documents/regions/$(regionId)/members/$(existing().memberId)).data.mobile &&
+          incoming().memberDistrict == get(/databases/$(database)/documents/regions/$(regionId)/members/$(existing().memberId)).data.district;
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(paymentId);
+      }
+
+      // Atomic receipt uniqueness locks
+      match /receiptLocks/{lockId} {
+        allow get: if isValidId(regionId) && isValidId(lockId) && canReadRegion(regionId);
+        allow list: if isSuperAdmin();
+        allow create: if isValidId(regionId) && isValidId(lockId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canCollectPayments(regionId) &&
+          isValidLedgerLock(incoming(), regionId, lockId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(lockId);
+      }
+
+      // Atomic voucher uniqueness locks
+      match /voucherLocks/{lockId} {
+        allow get: if isValidId(regionId) && isValidId(lockId) && canReadRegion(regionId);
+        allow list: if isSuperAdmin();
+        allow create: if isValidId(regionId) && isValidId(lockId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          (
+            isRegionalAdmin(regionId) ||
+            (isActiveStaff() && userDoc().assignedRegionId == regionId && userDoc().permissions.canRecordExpenses == true)
+          ) &&
+          isValidLedgerLock(incoming(), regionId, lockId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(lockId);
+      }
+
+      // Atomic fund transfer uniqueness locks
+      match /transferLocks/{lockId} {
+        allow get: if isValidId(regionId) && isValidId(lockId) && canReadRegion(regionId);
+        allow list: if isSuperAdmin();
+        allow create: if isValidId(regionId) && isValidId(lockId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          (
+            isRegionalAdmin(regionId) ||
+            (isActiveStaff() && userDoc().assignedRegionId == regionId && userDoc().permissions.canCollectPayments == true)
+          ) &&
+          isValidLedgerLock(incoming(), regionId, lockId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(lockId);
+      }
+
+      // Case expenses ledger (region or district scope)
+      match /expenses/{expenseId} {
+        allow get: if isValidId(regionId) && isValidId(expenseId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) && (
+            canReadAllInRegion(regionId) ||
+            (
+              resource != null &&
+              isActiveStaff() &&
+              userDoc().assignedRegionId == regionId &&
+              ('scope' in resource.data) &&
+              resource.data.scope == 'district' &&
+              ('district' in resource.data) &&
+              resource.data.district == userDoc().assignedDistrict
+            )
+          );
+        allow list: if exists(/databases/$(database)/documents/regions/$(regionId)) && (
+          canReadAllInRegion(regionId) ||
+          (
+            isActiveStaff() &&
+            userDoc().assignedRegionId == regionId &&
+            ('scope' in resource.data) &&
+            resource.data.scope == 'district' &&
+            ('district' in resource.data) &&
+            resource.data.district == userDoc().assignedDistrict
+          )
+        );
+        allow create: if isValidId(regionId) && isValidId(expenseId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          isValidExpense(incoming(), regionId, expenseId) &&
+          canRecordExpenseScope(regionId, incoming()) &&
+          incoming().recordedByUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(regionId) && isValidId(expenseId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          (
+            isRegionalAdmin(regionId) ||
+            (isActiveStaff() && userDoc().assignedRegionId == regionId && userDoc().role == 'treasurer' && userDoc().permissions.canRecordExpenses == true)
+          ) &&
+          isValidExpense(incoming(), regionId, expenseId) &&
+          existing().isReversed == false &&
+          incoming().isReversed == true &&
+          incoming().reversedByUid == request.auth.uid &&
+          incoming().reversedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isReversed', 'reversalReason', 'reversedByUid', 'reversedByName', 'reversedAt']);
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(expenseId);
+      }
+
+      // Three-tier fund transfers ledger (district -> region -> central)
+      match /fundTransfers/{transferId} {
+        allow get: if isValidId(regionId) && isValidId(transferId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) && (
+            canReadAllInRegion(regionId) ||
+            (
+              resource != null &&
+              isActiveStaff() &&
+              userDoc().assignedRegionId == regionId &&
+              resource.data.direction == 'district_to_region' &&
+              ('fromDistrict' in resource.data) &&
+              resource.data.fromDistrict == userDoc().assignedDistrict
+            )
+          );
+        allow list: if exists(/databases/$(database)/documents/regions/$(regionId)) && (
+          canReadAllInRegion(regionId) ||
+          (
+            isActiveStaff() &&
+            userDoc().assignedRegionId == regionId &&
+            resource.data.direction == 'district_to_region' &&
+            ('fromDistrict' in resource.data) &&
+            resource.data.fromDistrict == userDoc().assignedDistrict
+          )
+        );
+        allow create: if isValidId(regionId) && isValidId(transferId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          isValidFundTransfer(incoming(), regionId, transferId) &&
+          canRecordFundTransfer(regionId, incoming()) &&
+          incoming().recordedByUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(regionId) && isValidId(transferId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canReverseFinancials(regionId) &&
+          isValidFundTransfer(incoming(), regionId, transferId) &&
+          existing().isReversed == false &&
+          incoming().isReversed == true &&
+          incoming().reversedByUid == request.auth.uid &&
+          incoming().reversedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isReversed', 'reversalReason', 'reversedByUid', 'reversedByName', 'reversedAt']);
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(transferId);
+      }
+
+      // Immutable audit logs
+      match /auditLogs/{logId} {
+        allow get: if isValidId(regionId) && isValidId(logId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canReadAllInRegion(regionId);
+        allow list: if exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          canReadAllInRegion(regionId);
+        allow create: if isValidId(regionId) && isValidId(logId) &&
+          exists(/databases/$(database)/documents/regions/$(regionId)) &&
+          (isSuperAdmin() || isCentralStaff() || (isActiveStaff() && userDoc().assignedRegionId == regionId)) &&
+          isValidAuditLog(incoming(), regionId, logId) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSuperAdmin() && isValidId(regionId) && isValidId(logId);
+      }
+    }
+
+    // Time-limited WhatsApp report tokens (server-side expiry enforced via request.time)
+    match /reportTokens/{tokenId} {
+      allow get: if isValidId(tokenId) && resource != null && (
+        (resource.data.revoked == false && request.time < resource.data.expiresAt) ||
+        canReadAllInRegion(resource.data.regionId) ||
+        (
+          isActiveStaff() &&
+          userDoc().assignedRegionId == resource.data.regionId &&
+          ('district' in resource.data) &&
+          resource.data.district == userDoc().assignedDistrict
+        )
+      );
+      allow list: if isSuperAdmin() || isCentralStaff() || (
+        isActiveStaff() && (
+          userDoc().canViewAllRegions == true ||
+          (
+            resource.data.regionId == userDoc().assignedRegionId && (
+              userDoc().role in ['regional_admin', 'treasurer'] ||
+              userDoc().canViewAllDistricts == true ||
+              (('district' in resource.data) && resource.data.district == userDoc().assignedDistrict)
+            )
+          )
+        )
+      );
+      allow create: if isValidId(tokenId) &&
+        isValidReportToken(incoming(), tokenId) &&
+        isMemberWhatsAppShareGloballyEnabled() &&
+        exists(/databases/$(database)/documents/regions/$(incoming().regionId)) &&
+        (
+          isSuperAdmin() || (
+            canCreateReportToken(incoming().regionId, 'district' in incoming() ? incoming().district : '') &&
+            userDoc().permissions.get('canShareWhatsApp', false) == true
+          )
+        ) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(tokenId) &&
+        isValidReportToken(incoming(), tokenId) &&
+        (
+          isRegionalAdmin(existing().regionId) ||
+          (
+            canCreateReportToken(existing().regionId, 'district' in existing() ? existing().district : '') &&
+            existing().createdByUid == request.auth.uid
+          )
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['revoked']);
+      allow delete: if isSuperAdmin() && isValidId(tokenId);
+    }
+
+    // Selectable time-limited central report tokens (server-side expiry enforced via request.time)
+    match /centralReportTokens/{tokenId} {
+      allow get: if isValidId(tokenId) && resource != null && (
+        (resource.data.revoked == false && request.time < resource.data.expiresAt) ||
+        canReadCentral()
+      );
+      allow list: if canReadCentral();
+      allow create: if isValidId(tokenId) &&
+        canReadCentral() &&
+        isValidCentralReportToken(incoming(), tokenId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(tokenId) && (
+          canWriteCentral() ||
+          (canReadCentral() && existing().createdByUid == request.auth.uid)
+        ) &&
+        isValidCentralReportToken(incoming(), tokenId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['revoked']);
+      allow delete: if isSuperAdmin() && isValidId(tokenId);
+    }
+  }
+}

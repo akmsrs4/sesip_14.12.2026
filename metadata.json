@@ -1,0 +1,6 @@
+{
+  "name": "সেসিপ কল্যাণ সমিতি (SESIP Welfare)",
+  "description": "মাধ্যমিক ও উচ্চ শিক্ষা অধিদপ্তরের সেসিপ (SESIP) জনবল কল্যাণ সমিতির ডাইনামিক আঞ্চলিক সদস্য ব্যবস্থাপনা, মামলার সমহারে কিস্তি আদায়, ব্যয় হিসাব ও মেয়াদোত্তীর্ণ হোয়াটসঅ্যাপ রিপোর্ট পোর্টাল।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
